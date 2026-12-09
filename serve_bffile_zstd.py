@@ -2,10 +2,12 @@
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
-#   # until a bffile release has tile_size="auto" and keeps RGB samples in one chunk
-#   # (bffile#75): the commit of feat/auto-tile-size this script was tested with
-#   "bffile[zarr] @ git+https://github.com/psobolewskiPhD/bffile@83798a1e458e385a362612015ea7570cfd937acd",
+#   # until a bffile release has tile_size="auto" (bffile#76) and keeps RGB samples in
+#   # one chunk (bffile#75): the commit of main this script was tested with
+#   "bffile[zarr] @ git+https://github.com/imaging-formats/bffile@1cc826060d70a74880436f5f6c0a951e2fbfa1e4",
 #   "click",
+#   # throttles the full Python collections JPype runs after Java's (jpype#1509)
+#   "jpype1>=1.8.1",
 #   "numcodecs",
 #   "scyjava",
 #   "zarr-http-server",
@@ -53,7 +55,6 @@ OME-XML metadata. Keep the server private, like the image files themselves.
 
 import asyncio
 import contextlib
-import gc
 import json
 import logging
 import pathlib
@@ -69,13 +70,13 @@ import click
 import numcodecs
 import scyjava
 from bffile import BioFile
-from bffile._zarr import BFOmeZarrStore
-from bffile._zarr._group_store import ParsedPath, PathLevel
+from bffile._zarr import BFOmeZarrStore  # BioFile.to_zarr_store()'s class, not exported
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Route
+from zarr.abc.store import ByteRequest, OffsetByteRequest, RangeByteRequest
 from zarr_http_server import serve, store_app
 
 log = logging.getLogger("bffile-zstd")
@@ -85,28 +86,6 @@ ZARR_URL_SUFFIX = ".zarr"
 # Level 1 compressed real chunks within 2-7% of level 3, and 1.3-4x faster
 ZSTD_LEVEL = 1
 ZSTD_CODEC = {"name": "zstd", "configuration": {"level": ZSTD_LEVEL, "checksum": False}}
-
-
-def decouple_jpype_gc() -> int:
-    """Remove JPype's gc.callbacks hook; returns how many copies were removed. Call it
-    after the JVM has started.
-
-    The hook couples Python's garbage collector to Java's: after every Java
-    collection (about one per two chunks read) JPype runs a full Python gc.collect()
-    holding the GIL, which stalls the event loop and every read. Removing it gives
-    3-4x the chunks per second. JPype 1.7 installs it twice. Removing it also stops
-    those collections, but only because JPype then never resets the flag that
-    suppresses them; a fix for jpype#1506 could change that. See
-    https://github.com/jpype-project/jpype/issues/1197 and
-    https://github.com/imaging-formats/bffile/pull/78."""
-    try:
-        import _jpype
-    except ImportError:
-        return 0
-    hook = getattr(_jpype, "_collect", None)
-    n = gc.callbacks.count(hook) if hook else 0
-    gc.callbacks[:] = [cb for cb in gc.callbacks if cb != hook]
-    return n
 
 
 class ImageRequest(NamedTuple):
@@ -122,11 +101,16 @@ class TiledStore(BFOmeZarrStore):
     (arrays' zarr.json lists the codec), and get() run in worker threads.
 
     A Bio-Formats reader isn't thread-safe, so the store's own reader serves metadata
-    under a lock, and chunks are read on a pool of `readers` more BioFiles of the
-    same file, each with its own open file, so they decode in parallel."""
+    under a lock, and chunks are read on a pool of `readers` more stores of the same
+    file, each with its own open file, so they decode in parallel. Each is read
+    through its public get(), as the metadata is: of bffile, only the import of this
+    class isn't public API."""
 
     def __init__(self, biofile: BioFile, readers: int):
         super().__init__(biofile, tile_size="auto")
+        self._filename = biofile.filename
+        # each series' resolution count, to tell chunk keys without reading the file
+        self._resolutions = [biofile.core_metadata(s).resolution_count for s in range(len(biofile))]
         self._read_lock = threading.Lock()  # for the store's own reader
         self._zstd = numcodecs.Zstd(level=ZSTD_LEVEL)
         # chunk readers free or not yet opened: requests wait here, not in a thread
@@ -135,70 +119,80 @@ class TiledStore(BFOmeZarrStore):
         self._idle: queue.SimpleQueue[BFOmeZarrStore] = queue.SimpleQueue()
 
     async def get(self, key, prototype, byte_range=None):
-        parsed = ParsedPath.from_key(key)
-        if parsed is None:
-            return None
-        if parsed.level == PathLevel.CHUNK:
-            data = await self._get_chunk(parsed)
+        if self._names_chunk(key):
+            async with self._free:
+                buf = await asyncio.to_thread(self._read_chunk, key, prototype)
+            # compressed after its reader is back in the pool, free to read the next
+            data = None if buf is None else await asyncio.to_thread(self._zstd.encode, buf.as_numpy_array())
         else:
             buf = await asyncio.to_thread(self._get_metadata, key, prototype)
             data = None if buf is None else buf.to_bytes()
-            if data is not None and parsed.level == PathLevel.ARRAY_METADATA:
+            if data is not None and key.rpartition("/")[2] == "zarr.json":
                 data = with_zstd_codec(data)
         if data is None:
             return None
         if byte_range is not None:  # taken from what is sent, i.e. compressed
-            data = self._apply_byte_range(data, byte_range)
+            data = apply_byte_range(data, byte_range)
         return prototype.buffer.from_bytes(data)
 
-    async def _get_chunk(self, parsed: ParsedPath) -> bytes | None:
-        """The chunk compressed with zstd, or None if the key names no chunk. It is
-        compressed after its reader is back in the pool, free to read the next."""
-        key = (parsed.series, parsed.resolution)
-        array = self._array_stores.get(key)
-        if array is None:
-            array = await asyncio.to_thread(self._create_array, *key)
-        if array is None or (coords := array._parse_chunk_key(parsed.chunk_key)) is None:
-            return None
-        async with self._free:
-            data = await asyncio.to_thread(self._read_chunk, key, coords)
-        return await asyncio.to_thread(self._zstd.encode, data)
+    def _names_chunk(self, key: str) -> bool:
+        """Whether the key is under the c/ of one of the file's arrays, e.g. '0/1/c/...'
+        for series 0, resolution 1. Such a key outside the array's chunk grid gets a
+        chunk reader, which finds no chunk."""
+        match key.split("/", 3):
+            case [series, resolution, "c", _] if series.isdecimal() and resolution.isdecimal():
+                series, resolution = int(series), int(resolution)
+                return series < len(self._resolutions) and resolution < self._resolutions[series]
+        return False
 
-    def _create_array(self, series: int, resolution: int):
-        """The array's store, created on first use; None if the file has no such array."""
-        with self._read_lock:
-            bf = self._biofile
-            if 0 <= series < len(bf) and 0 <= resolution < bf.core_metadata(series).resolution_count:
-                return self._get_array_store(series, resolution)
-            return None
-
-    def _read_chunk(self, key: tuple[int, int], coords) -> bytes:
-        """Read a chunk on an idle chunk reader, opened if none is idle. Call with a
-        free reader acquired, so at most `readers` are ever opened."""
+    def _read_chunk(self, key: str, prototype):
+        """Read a chunk on an idle chunk reader, opened if none is idle; None if the key
+        names no chunk. Call with a free reader acquired, so at most `readers` are ever
+        opened."""
         try:
             store = self._idle.get_nowait()
         except queue.Empty:
             # chunks need no OME metadata, which can take long to build
-            biofile = BioFile(self._biofile.filename, meta=False).open()
-            store = BFOmeZarrStore(biofile, tile_size="auto")
+            store = BFOmeZarrStore(BioFile(self._filename, meta=False).open(), tile_size="auto")
         try:
-            # the array's chunk reader, directly: through BFOmeZarrStore.get is ~25% slower
-            return store._get_array_store(*key)._read_chunk(coords)
+            return run_here(store.get(key, prototype))
         finally:
             self._idle.put(store)
 
     def _get_metadata(self, key, prototype):
-        # BFOmeZarrStore.get never awaits (its reads block), so it is run to completion
-        # on a loop of this thread's own
         with self._read_lock:
-            return asyncio.run(super().get(key, prototype))
+            return run_here(super().get(key, prototype))
+
+
+_thread_loops = threading.local()
+
+
+def run_here(coroutine):
+    """Run a coroutine to completion on this thread's own event loop: for the bffile
+    stores' get(), which blocks (it never awaits), in a worker thread. The loop is kept
+    for the thread's next call: a new one each time (asyncio.run) costs ~5% of a
+    chunk read."""
+    if (runner := getattr(_thread_loops, "runner", None)) is None:
+        runner = _thread_loops.runner = asyncio.Runner()
+    return runner.run(coroutine)
 
 
 def with_zstd_codec(document: bytes) -> bytes:
-    """An array's zarr.json, with the zstd codec after its "bytes" codec."""
+    """A zarr.json; an array's with the zstd codec after its "bytes" codec."""
     metadata = json.loads(document)
+    if metadata.get("node_type") != "array":
+        return document
     metadata["codecs"].append(ZSTD_CODEC)
     return json.dumps(metadata).encode()
+
+
+def apply_byte_range(data: bytes, byte_range: ByteRequest) -> bytes:
+    """The part of `data` that a zarr ByteRequest names."""
+    if isinstance(byte_range, RangeByteRequest):
+        return data[byte_range.start:byte_range.end]
+    if isinstance(byte_range, OffsetByteRequest):
+        return data[byte_range.offset:]
+    return data[max(0, len(data) - byte_range.suffix):]  # SuffixByteRequest
 
 
 class ImageRouter:
@@ -311,31 +305,19 @@ class ImageRouter:
 
 
 def build_app(root: pathlib.Path, *, max_open: int, readers: int, max_reads: int,
-              status: bool, gc_interval: float = 300) -> Starlette:
+              status: bool) -> Starlette:
     """The server's ASGI app: the image router, /_status, and CORS for browser clients.
 
     Reads run in the event loop's default thread pool, sized to max_reads at startup.
-    Every gc_interval seconds (0: never) a full Python garbage collection frees
-    reference cycles. Startup runs only when this is the top-level app: an app that
-    mounts this one must size its own loop's pool and collect garbage itself."""
+    Startup runs only when this is the top-level app: an app that mounts this one
+    must size its own loop's pool."""
     router = ImageRouter(root, max_open=max_open, readers=readers)
-
-    async def collect_garbage():
-        # With JPype's hook removed (see decouple_jpype_gc), reference cycles are left to
-        # Python's own collector, which on 3.14 can take long to reach them; a cycle
-        # holding a reader would keep its file open. A full collection takes ~20 ms.
-        while True:
-            await asyncio.sleep(gc_interval)
-            gc.collect()
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
         asyncio.get_running_loop().set_default_executor(
             ThreadPoolExecutor(max_reads, thread_name_prefix="read"))
-        collector = asyncio.create_task(collect_garbage()) if gc_interval > 0 else None
         yield
-        if collector is not None:
-            collector.cancel()
 
     async def status_page(request):
         return JSONResponse({"root": str(router.root),
@@ -373,13 +355,13 @@ def main(root, port, host, max_open, readers, max_reads, status):
     stores, read and decoded by Bio-Formats, with chunks compressed with zstd."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     # bffile's logger (bffile's and Bio-Formats' messages) has a handler of its own:
-    # warnings only, and not again through the root logger
+    # warnings only, and not again through the root logger. Bio-Formats drops its
+    # messages below that level in Java
     logging.getLogger("bffile").setLevel(logging.WARNING)
     logging.getLogger("bffile").propagate = False
     # start the JVM (fetching Java and Bio-Formats on first use) now, rather than in
     # the first request
     log.info("Bio-Formats %s", BioFile.bioformats_version())
-    log.info("removed %d JPype gc hook(s)", decouple_jpype_gc())
     # uvicorn re-raises the signal that stopped it after shutting down: a SIGTERM
     # (Cloud Run's stop) then exits cleanly, like Ctrl-C
     signal.signal(signal.SIGTERM, signal.default_int_handler)

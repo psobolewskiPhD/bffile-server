@@ -22,11 +22,11 @@ and tested with use of Claude Opus 5.5.
 ## Running
 
 The script declares its own dependencies, so it runs with
-[uv](https://docs.astral.sh/uv/). It pins bffile to a git commit, until a release
-has `tile_size="auto"` and keeps RGB samples in one chunk (bffile#75); uv needs `git`
-to install it. On first
-use, bffile (through scyjava) downloads a Java runtime and the Bio-Formats jars;
-they are cached for later runs.
+[uv](https://docs.astral.sh/uv/). It pins bffile to a commit of its main branch,
+until a release has `tile_size="auto"` (bffile#76) and keeps RGB samples in one
+chunk (bffile#75); uv needs `git` to install it. On first use, bffile (through
+scyjava) downloads a Java runtime and the Bio-Formats jars; they are cached for
+later runs.
 
 ```sh
 uv run serve_bffile_zstd.py /path/to/images
@@ -65,12 +65,12 @@ multi-file format (such as .vsi with its folder) is served at its main file.
   hold up other images. Up to `--max-open` images are kept open, least recently used
   are closed first, so up to `--max-open` x (`--readers` + 1) files are open at once.
 - **Garbage collection**: JPype, which bffile uses to call Java, runs a full Python
-  garbage collection after every Java one, which stalls every read. The server
-  removes that coupling (3-4x the chunks per second) and runs a full Python
-  collection every 5 minutes instead (`gc_interval` in `build_app`). See
-  [jpype#1197](https://github.com/jpype-project/jpype/issues/1197),
-  [jpype#1506](https://github.com/jpype-project/jpype/issues/1506) and
-  [bffile#78](https://github.com/imaging-formats/bffile/pull/78).
+  garbage collection after Java ones, which stalls every read. Before JPype 1.8 it
+  ran one after every Java collection, cutting the chunks per second 3-4x; the
+  server requires JPype 1.8.1 or later, which throttles them
+  ([jpype#1509](https://github.com/jpype-project/jpype/pull/1509)). See
+  [jpype#1197](https://github.com/jpype-project/jpype/issues/1197) and
+  [jpype#1506](https://github.com/jpype-project/jpype/issues/1506).
 
 ## Options
 
