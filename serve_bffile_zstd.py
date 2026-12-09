@@ -6,7 +6,7 @@
 #   # one chunk (bffile#75): the commit of main this script was tested with
 #   "bffile[zarr] @ git+https://github.com/imaging-formats/bffile@1cc826060d70a74880436f5f6c0a951e2fbfa1e4",
 #   "click",
-#   # throttles the full Python collections JPype runs after Java's (jpype#1509)
+#   # 1.8 throttles the full Python collections JPype runs after Java's (jpype#1509)
 #   "jpype1>=1.8.1",
 #   "numcodecs",
 #   "scyjava",
@@ -86,6 +86,9 @@ ZARR_URL_SUFFIX = ".zarr"
 # Level 1 compressed real chunks within 2-7% of level 3, and 1.3-4x faster
 ZSTD_LEVEL = 1
 ZSTD_CODEC = {"name": "zstd", "configuration": {"level": ZSTD_LEVEL, "checksum": False}}
+# the documents of an OME-Zarr store, besides chunks: groups' and arrays' zarr.json,
+# and OME/METADATA.ome.xml
+METADATA_DOCUMENTS = ("zarr.json", "METADATA.ome.xml")
 
 
 class ImageRequest(NamedTuple):
@@ -120,15 +123,16 @@ class TiledStore(BFOmeZarrStore):
 
     async def get(self, key, prototype, byte_range=None):
         if self._names_chunk(key):
-            async with self._free:
-                buf = await asyncio.to_thread(self._read_chunk, key, prototype)
-            # compressed after its reader is back in the pool, free to read the next
-            data = None if buf is None else await asyncio.to_thread(self._zstd.encode, buf.as_numpy_array())
-        else:
+            data = await self._get_chunk(key, prototype)
+        elif key.rpartition("/")[2] in METADATA_DOCUMENTS:
             buf = await asyncio.to_thread(self._get_metadata, key, prototype)
             data = None if buf is None else buf.to_bytes()
             if data is not None and key.rpartition("/")[2] == "zarr.json":
                 data = with_zstd_codec(data)
+        else:
+            # nothing else: a key that bffile would read as a chunk (e.g. '+0/0/c/0/0')
+            # would be sent uncompressed
+            return None
         if data is None:
             return None
         if byte_range is not None:  # taken from what is sent, i.e. compressed
@@ -138,12 +142,27 @@ class TiledStore(BFOmeZarrStore):
     def _names_chunk(self, key: str) -> bool:
         """Whether the key is under the c/ of one of the file's arrays, e.g. '0/1/c/...'
         for series 0, resolution 1. Such a key outside the array's chunk grid gets a
-        chunk reader, which finds no chunk."""
+        chunk reader, which finds no chunk. Only ASCII keys: bffile takes digits such
+        as '²' for chunk indices, then fails to convert them."""
+        if not key.isascii():
+            return False
         match key.split("/", 3):
-            case [series, resolution, "c", _] if series.isdecimal() and resolution.isdecimal():
+            case [series, resolution, "c", _] if series.isdigit() and resolution.isdigit():
                 series, resolution = int(series), int(resolution)
                 return series < len(self._resolutions) and resolution < self._resolutions[series]
         return False
+
+    async def _get_chunk(self, key: str, prototype) -> bytes | None:
+        """The chunk compressed with zstd; None if the key names no chunk. The reader's
+        slot is freed when its read ends, even if the request is cancelled before:
+        the read can't be stopped, so freeing it earlier would open another reader.
+        The chunk is compressed after its reader is back in the pool, free to read the
+        next."""
+        await self._free.acquire()
+        read = asyncio.ensure_future(asyncio.to_thread(self._read_chunk, key, prototype))
+        read.add_done_callback(lambda _: self._free.release())
+        buf = await asyncio.shield(read)
+        return None if buf is None else await asyncio.to_thread(self._zstd.encode, buf.as_numpy_array())
 
     def _read_chunk(self, key: str, prototype):
         """Read a chunk on an idle chunk reader, opened if none is idle; None if the key

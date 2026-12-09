@@ -66,9 +66,9 @@ multi-file format (such as .vsi with its folder) is served at its main file.
   are closed first, so up to `--max-open` x (`--readers` + 1) files are open at once.
 - **Garbage collection**: JPype, which bffile uses to call Java, runs a full Python
   garbage collection after Java ones, which stalls every read. Before JPype 1.8 it
-  ran one after every Java collection, cutting the chunks per second 3-4x; the
-  server requires JPype 1.8.1 or later, which throttles them
-  ([jpype#1509](https://github.com/jpype-project/jpype/pull/1509)). See
+  ran one after every Java collection, cutting the chunks per second 3-4x. JPype 1.8
+  throttles them ([jpype#1509](https://github.com/jpype-project/jpype/pull/1509));
+  the server requires 1.8.1 or later. See
   [jpype#1197](https://github.com/jpype-project/jpype/issues/1197) and
   [jpype#1506](https://github.com/jpype-project/jpype/issues/1506).
 
