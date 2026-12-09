@@ -171,8 +171,11 @@ class TiledStore(BFOmeZarrStore):
         try:
             store = self._idle.get_nowait()
         except queue.Empty:
-            # chunks need no OME metadata, which can take long to build
-            store = BFOmeZarrStore(BioFile(self._filename, meta=False).open(), tile_size="auto")
+            # chunks need neither OME metadata, which can take long to build, nor the
+            # format's own key-value metadata, which bffile converts to Python on open
+            # (thousands of entries in a LIF); Bio-Formats still reads all core metadata
+            biofile = BioFile(self._filename, meta=False, options={"metadata.level": "MINIMUM"})
+            store = BFOmeZarrStore(biofile.open(), tile_size="auto")
         try:
             return run_here(store.get(key, prototype))
         finally:
