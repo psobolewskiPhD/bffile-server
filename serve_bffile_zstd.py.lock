@@ -10,7 +10,7 @@ resolution-markers = [
 
 [manifest]
 requirements = [
-    { name = "bffile", extras = ["zarr"], git = "https://github.com/imaging-formats/bffile?rev=1cc826060d70a74880436f5f6c0a951e2fbfa1e4" },
+    { name = "bffile", extras = ["zarr"], git = "https://github.com/imaging-formats/bffile?rev=726aa0fff2c3785904811ffebbc7111e5db433c4" },
     { name = "click" },
     { name = "jpype1", specifier = ">=1.8.1" },
     { name = "numcodecs" },
@@ -42,8 +42,8 @@ wheels = [
 
 [[package]]
 name = "bffile"
-version = "0.1.2.dev14+g1cc826060"
-source = { git = "https://github.com/imaging-formats/bffile?rev=1cc826060d70a74880436f5f6c0a951e2fbfa1e4#1cc826060d70a74880436f5f6c0a951e2fbfa1e4" }
+version = "0.1.2.dev16+g726aa0fff"
+source = { git = "https://github.com/imaging-formats/bffile?rev=726aa0fff2c3785904811ffebbc7111e5db433c4#726aa0fff2c3785904811ffebbc7111e5db433c4" }
 dependencies = [
     { name = "numpy" },
     { name = "ome-types", extra = ["lxml", "pint"] },

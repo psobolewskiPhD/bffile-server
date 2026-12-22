@@ -23,10 +23,9 @@ and tested with use of Claude Opus 5.5.
 
 The script declares its own dependencies, so it runs with
 [uv](https://docs.astral.sh/uv/). It pins bffile to a commit of its main branch,
-until a release has `tile_size="auto"` (bffile#76) and keeps RGB samples in one
-chunk (bffile#75); uv needs `git` to install it. On first use, bffile (through
-scyjava) downloads a Java runtime and the Bio-Formats jars; they are cached for
-later runs.
+until a release has `BioFile(max_readers=...)` (bffile#91); uv needs `git` to install
+it. On first use, bffile (through scyjava) downloads a Java runtime and the
+Bio-Formats jars; they are cached for later runs.
 
 ```sh
 uv run serve_bffile_zstd.py /path/to/images
@@ -59,11 +58,12 @@ multi-file format (such as .vsi with its folder) is served at its main file.
   to 512 rows, so a chunk stays small however large the plane. T, C and Z are
   chunked by 1; RGB samples are served as channels.
 - **Readers**: a Bio-Formats reader reads one chunk at a time, so each open image
-  has one reader for metadata and `--readers` more, each with its own open file, that
-  read its chunks in parallel (4 readers: about 3-4x the chunks per second of one).
+  has up to `--readers` of them (bffile's `max_readers`), each with its own open file,
+  that read its chunks in parallel (4 readers: about 3-4x the chunks per second of
+  one). bffile opens them as needed; the first also reads the metadata.
   Requests waiting for an image's readers don't hold a worker thread, so they don't
   hold up other images. Up to `--max-open` images are kept open, least recently used
-  are closed first, so up to `--max-open` x (`--readers` + 1) files are open at once.
+  are closed first, so up to `--max-open` x `--readers` files are open at once.
 - **Garbage collection**: JPype, which bffile uses to call Java, runs a full Python
   garbage collection after Java ones, which stalls every read. Before JPype 1.8 it
   ran one after every Java collection, cutting the chunks per second 3-4x. JPype 1.8
@@ -80,7 +80,7 @@ multi-file format (such as .vsi with its folder) is served at its main file.
 | `-p`, `--port` | 9876 | Port to listen on |
 | `--host` | 0.0.0.0 | Address to listen on |
 | `-n`, `--max-open` | 32 | Images kept open at once; least recently used are closed first |
-| `-r`, `--readers` | 4 | Bio-Formats readers per image that read its chunks in parallel |
+| `-r`, `--readers` | 4 | Most Bio-Formats readers per image, which read its chunks in parallel |
 | `--max-reads` | 32 | Worker threads reading and compressing, across all images |
 | `--status/--no-status` | `--status` | Serve `/_status` |
 
