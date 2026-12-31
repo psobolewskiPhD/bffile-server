@@ -16,7 +16,9 @@ requirements = [
     { name = "jpype1", specifier = ">=1.8.1" },
     { name = "numcodecs" },
     { name = "scyjava" },
+    { name = "starlette" },
     { name = "uvloop", marker = "sys_platform != 'win32'" },
+    { name = "zarr" },
     { name = "zarr-http-server" },
 ]
 
