@@ -10,6 +10,10 @@
 #   "numcodecs",
 #   "scyjava",
 #   "zarr-http-server",
+#   # uvicorn uses these when installed: a faster HTTP parser and event loop. They are part
+#   # of its optional uvicorn[standard] dependencies; the rest of those aren't needed here
+#   "httptools",
+#   "uvloop; sys_platform != 'win32'",
 # ]
 # ///
 """Serve every image file under a directory as a read-only Zarr v3 store over HTTP,
