@@ -9,6 +9,8 @@
 #   "jpype1>=1.8.1",
 #   "numcodecs",
 #   "scyjava",
+#   "starlette",
+#   "zarr",
 #   "zarr-http-server",
 #   # uvicorn uses these when installed: a faster HTTP parser and event loop. They are part
 #   # of its optional uvicorn[standard] dependencies; the rest of those aren't needed here
