@@ -84,6 +84,13 @@ file. One it recognizes but fails to open returns 500. A multi-file format (such
 | `-r`, `--readers` | 4 | Most Bio-Formats readers per image, which read its chunks in parallel |
 | `--max-reads` | 32 | Worker threads for reading, compressing and other blocking work, across all images |
 | `--status/--no-status` | `--status` | Serve `/_status` |
+| `--access-log/--no-access-log` | `--access-log` | Log every request (one line per chunk) |
+
+Turn off the access log when a load balancer or proxy in front already logs requests.
+The server still logs the images it opens and evicts, files it can't read or open, and
+warnings and errors from bffile and Bio-Formats. This mainly makes the log shorter:
+throughput improves (by roughly 10%) only for chunks that are cheap to decode, such as
+uncompressed ones.
 
 Each option can also be set with an environment variable named `BFFILE_SERVE_<OPTION>`,
 for example `BFFILE_SERVE_ROOT` or `BFFILE_SERVE_READERS`. A command-line flag takes
@@ -133,7 +140,8 @@ downloads nothing. Bio-Formats is pinned to 9.0.0 (`BIOFORMATS_VERSION`), and ru
 on Java 21 (Zulu JRE; `BFF_JAVA_VERSION`), the version it is built with. The image
 expects the images mounted at `/images`, keeps at most 12 images open
 (`BFFILE_SERVE_MAX_OPEN`), doesn't serve `/_status` (`BFFILE_SERVE_STATUS`), and listens
-on `$PORT` (8080 by default).
+on `$PORT` (8080 by default). The access log is off (`BFFILE_SERVE_ACCESS_LOG`), since
+Cloud Run logs requests itself.
 
 For 5-10 concurrent users, CPU and memory measured locally suggest 4 vCPU and
 8 GiB, a single instance (min-instances = max-instances = 1, since each instance has
