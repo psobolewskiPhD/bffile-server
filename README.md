@@ -22,10 +22,9 @@ and tested with use of Claude Opus 5.5.
 ## Running
 
 The script declares its own dependencies, so it runs with
-[uv](https://docs.astral.sh/uv/). It pins bffile to a commit of its main branch,
-until a release has `BioFile(max_readers=...)` (bffile#91); uv needs `git` to install
-it. On first use, bffile (through scyjava) downloads a Java runtime and the
-Bio-Formats jars; they are cached for later runs.
+[uv](https://docs.astral.sh/uv/). On first use, bffile (through scyjava) downloads a
+Java runtime and the latest Bio-Formats release; they are cached for later runs. Set
+`BIOFORMATS_VERSION` (such as `9.0.0`) to use a specific release.
 
 ```sh
 uv run serve_bffile_zstd.py /path/to/images
@@ -127,9 +126,9 @@ short, lower `--max-open` first.
 
 ## Docker
 
-The `Dockerfile` builds an image for Google Cloud Run. bffile is installed from git,
-and Java and the Bio-Formats jars are downloaded, in a build stage; only the
-resulting environment and caches are copied into the final image, so a cold start
+The `Dockerfile` builds an image for Google Cloud Run. The dependencies are installed,
+and Java and the Bio-Formats jars downloaded, in a build stage; only the resulting
+environment and caches are copied into the final image, so a cold start
 downloads nothing. Bio-Formats is pinned to 9.0.0 (`BIOFORMATS_VERSION`), and runs
 on Java 21 (Zulu JRE; `BFF_JAVA_VERSION`), the version it is built with. The image
 expects the images mounted at `/images`, keeps at most 12 images open

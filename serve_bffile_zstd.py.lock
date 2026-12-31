@@ -10,7 +10,7 @@ resolution-markers = [
 
 [manifest]
 requirements = [
-    { name = "bffile", extras = ["zarr"], git = "https://github.com/imaging-formats/bffile?rev=726aa0fff2c3785904811ffebbc7111e5db433c4" },
+    { name = "bffile", extras = ["zarr"], specifier = "==0.2.0" },
     { name = "click" },
     { name = "jpype1", specifier = ">=1.8.1" },
     { name = "numcodecs" },
@@ -42,12 +42,16 @@ wheels = [
 
 [[package]]
 name = "bffile"
-version = "0.1.2.dev16+g726aa0fff"
-source = { git = "https://github.com/imaging-formats/bffile?rev=726aa0fff2c3785904811ffebbc7111e5db433c4#726aa0fff2c3785904811ffebbc7111e5db433c4" }
+version = "0.2.0"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "ome-types", extra = ["lxml", "pint"] },
     { name = "scyjava" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/3b/e2/a42111edaab67f9316f83a46138a162e37088e962d16f480693b76d992a9/bffile-0.2.0.tar.gz", hash = "sha256:0fba8975c4aca2b41e5bff4340e4884b2c71e5c9a11c8436d4c9d9418273a78a", size = 115073, upload-time = "2026-12-31T10:13:36.433Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cc/2e/b4d98ffdb3fa2fb71f1530642260b5bd776036ee68d2abdcab5bb669a789/bffile-0.2.0-py3-none-any.whl", hash = "sha256:2b6bb40d92c6aaf6be644f089881a272475539913c1f57e62a79d7a0552fe65b", size = 73592, upload-time = "2026-12-31T10:13:35.038Z" },
 ]
 
 [package.optional-dependencies]

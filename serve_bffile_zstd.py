@@ -2,9 +2,8 @@
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
-#   # pinned to a tested commit of main until a release has BioFile(max_readers=...)
-#   # (bffile#91). Then pin that exact release: ZstdStore relies on bffile internals
-#   "bffile[zarr] @ git+https://github.com/imaging-formats/bffile@726aa0fff2c3785904811ffebbc7111e5db433c4",
+#   # an exact version, since ZstdStore relies on bffile internals (see its docstring)
+#   "bffile[zarr]==0.2.0",
 #   "click",
 #   # 1.8 throttles the full Python garbage collections JPype runs after Java's (jpype#1509)
 #   "jpype1>=1.8.1",
