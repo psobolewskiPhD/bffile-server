@@ -1,12 +1,12 @@
-# bffile is installed from git, and Java and Bio-Formats are downloaded on first use:
-# do both in a build stage of its own, and copy the results into a slim image
+# The dependencies are installed, and Java and Bio-Formats downloaded, in a build stage
+# of its own, and the results copied into a slim image
 
 # The Java and Bio-Formats versions, in a stage both others start from: the final image
 # must ask for the ones the build stage downloaded, or it downloads others at every start.
-# Bio-Formats is pinned: to Zulu Java 21, which Bio-Formats releases are built with.
-# Also prevent cjdk from treating its index of Java releases as stale
+# Bio-Formats 9.0.0 is built with Java 21.
+# CJDK_INDEX_TTL stops cjdk from treating its index of Java releases as stale
 FROM debian:trixie-slim AS base
-ENV BIOFORMATS_VERSION=8.5.0 \
+ENV BIOFORMATS_VERSION=9.0.0 \
     BFF_JAVA_VENDOR=zulu-jre \
     BFF_JAVA_VERSION=21 \
     CJDK_INDEX_TTL=inf
@@ -14,10 +14,10 @@ ENV BIOFORMATS_VERSION=8.5.0 \
 FROM base AS build
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /bin/uv
 
 # Python with a precompiled standard library, for faster cold starts
 ENV UV_PYTHON_INSTALL_DIR=/opt/python
