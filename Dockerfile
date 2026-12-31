@@ -58,7 +58,8 @@ RUN python serve_bffile_zstd.py --help > /dev/null \
 # Defaults; override any BFFILE_SERVE_<OPTION> at deploy time
 ENV BFFILE_SERVE_ROOT=/images \
     BFFILE_SERVE_MAX_OPEN=12 \
-    BFFILE_SERVE_STATUS=false
+    BFFILE_SERVE_STATUS=false \
+    BFFILE_SERVE_ACCESS_LOG=false
 RUN mkdir -p /images
 
 ENV PYTHONUNBUFFERED=1

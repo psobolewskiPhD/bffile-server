@@ -52,6 +52,9 @@ Each open image has up to --readers Bio-Formats readers (bffile's max_readers), 
 as needed, that read its chunks in parallel. Each reader opens the file itself, so up
 to --max-open x --readers files are open at once.
 
+uvicorn logs every request, one line per chunk. --no-access-log turns that off, e.g.
+when a load balancer in front already logs requests. Other messages are still logged.
+
 All of a file's metadata is served, including its OME-XML. Keep the server private,
 like the image files themselves.
 """
@@ -351,7 +354,10 @@ def build_app(root: pathlib.Path, *, max_open: int, readers: int, max_reads: int
               help="Worker threads reading and compressing, across all images.")
 @click.option("--status/--no-status", default=True, show_envvar=True,
               help="Serve /_status, which lists open images' file names.")
-def main(root, port, host, max_open, readers, max_reads, status):
+@click.option("--access-log/--no-access-log", default=True, show_envvar=True,
+              help="Log every request (one line per chunk). Turn off when a load balancer "
+                   "or proxy in front already logs requests.")
+def main(root, port, host, max_open, readers, max_reads, status, access_log):
     """Serve the image files under ROOT (or $BFFILE_SERVE_ROOT) as read-only Zarr v3
     stores, read and decoded by Bio-Formats, with chunks compressed with zstd."""
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
@@ -367,7 +373,8 @@ def main(root, port, host, max_open, readers, max_reads, status):
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         serve(build_app(root, max_open=max_open, readers=readers, max_reads=max_reads,
-                        status=status), host=host, port=port)
+                        status=status), host=host, port=port,
+              uvicorn_options={"access_log": access_log})
     except KeyboardInterrupt:
         pass
 
